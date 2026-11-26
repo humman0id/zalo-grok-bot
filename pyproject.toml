@@ -1,5 +1,5 @@
 [project]
-name = "repo"
+name = "zalo_grok"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-repo = "repo:main"
+zalo_grok = "zalo_grok:main"
 
 [build-system]
 requires = ["uv_build>=0.11.19,<0.12.0"]
