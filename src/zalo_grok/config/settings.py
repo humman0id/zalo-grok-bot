@@ -1,6 +1,9 @@
 from typing import Literal
 
+from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from zalo_grok.errors import ConfigError
 
 
 class Settings(BaseSettings):
@@ -10,4 +13,7 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    return Settings()
+    try:
+        return Settings()
+    except ValidationError as exc:
+        raise ConfigError("Invalid configuration") from exc
