@@ -4,3 +4,11 @@ class BotError(Exception):
 
 class ConfigError(BotError):
     pass
+
+
+class TransportError(BotError):
+    pass
+
+
+class AuthError(TransportError):
+    pass
