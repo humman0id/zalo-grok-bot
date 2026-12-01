@@ -8,3 +8,5 @@ def setup_logging(level: str) -> None:  # returns nothing
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
         force=True,
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
