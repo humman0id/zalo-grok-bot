@@ -41,14 +41,14 @@ class ZaloClient:
     def __init__(self, bot_token: str, poll_timeout: int = 30) -> None:
         self._base_url = f"https://bot-api.zaloplatforms.com/bot{bot_token}"
         self._poll_timeout = poll_timeout
-        self._client = httpx.Client(timeout=poll_timeout + 10)
+        self._client = httpx.AsyncClient(timeout=poll_timeout + 10)
 
-    def close(self) -> None:
-        self._client.close()
+    async def close(self) -> None:
+        await self._client.aclose()
 
-    def get_update(self) -> IncomingMessage | None:
+    async def get_update(self) -> IncomingMessage | None:
         try:
-            res = self._client.post(
+            res = await self._client.post(
                 f"{self._base_url}/getUpdates",
                 json={"timeout": str(self._poll_timeout)},
             )
@@ -67,12 +67,14 @@ class ZaloClient:
         if data.get("error_code") in (401, 403):
             raise AuthError("Invalid bot token!")
         if not data.get("ok"):
-            raise TransportError()
+            raise TransportError(
+                f"{data.get('error_code')} | {data.get('description')}"
+            )
         return parse_update(data)
 
-    def send_message(self, msg: OutgoingMessage) -> None:
+    async def send_message(self, msg: OutgoingMessage) -> None:
         try:
-            res = self._client.post(
+            res = await self._client.post(
                 f"{self._base_url}/sendMessage",
                 json={"chat_id": msg.chat_id, "text": msg.text},
             )
@@ -89,4 +91,6 @@ class ZaloClient:
         if data.get("error_code") in (401, 403):
             raise AuthError("Invalid bot token!")
         if not data.get("ok"):
-            raise TransportError()
+            raise TransportError(
+                f"{data.get('error_code')} | {data.get('description')}"
+            )

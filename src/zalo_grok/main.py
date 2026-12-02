@@ -1,23 +1,26 @@
+import asyncio
 import logging
-from time import sleep
 
 from zalo_grok.config.logging import setup_logging
 from zalo_grok.config.settings import load_settings
 from zalo_grok.core.chat import handle_message
 from zalo_grok.core.dedupe import MessageDeduplicator
+from zalo_grok.core.models import IncomingMessage
+from zalo_grok.core.store import ConversationStore
 from zalo_grok.errors import AuthError, TransportError
 from zalo_grok.llm.client import LLMClient
 from zalo_grok.transport.zalo import ZaloClient
 
 
-def main() -> None:
+async def run() -> None:
     settings = load_settings()
     token = settings.bot_token.get_secret_value()
     client = ZaloClient(token, poll_timeout=10)
     dedupe = MessageDeduplicator(1000)
-    backoff = 1
     setup_logging(settings.log_level)
     logger = logging.getLogger(__name__)
+    store = ConversationStore(settings.db_path)
+    queue: asyncio.Queue[IncomingMessage] = asyncio.Queue(maxsize=10)
     llm = LLMClient(
         settings.llm_base_url,
         settings.llm_api_key.get_secret_value(),
@@ -25,26 +28,56 @@ def main() -> None:
         settings.llm_timeout_s,
         settings.llm_max_token,
     )
-    try:
+
+    async def poller() -> None:
+        backoff = 1
         while True:
             try:
-                msg = client.get_update()
+                msg = await client.get_update()
                 backoff = 1
                 if msg is None:
                     continue
-                reply = handle_message(msg, dedupe, llm)
-                if reply is not None:
-                    client.send_message(reply)
-                    logger.info("RECIEVED: %s; SENT: %s", msg.text, reply.text)
+                try:
+                    queue.put_nowait(msg)
+                    logger.info(
+                        "Queued msg=%s | Queue_size=%d", msg.message_id, queue.qsize()
+                    )
+                except asyncio.QueueFull:
+                    logger.warning("Queue full, dropping msg=%s", msg.message_id)
             except AuthError:
                 logger.error("AUTH ERROR PLEASE CHECK TOKEN!!!")
                 break
             except TransportError as exc:
                 logger.warning("TRANSPORT ERROR (%s), retrying in %ss", exc, backoff)
-                sleep(backoff)
+                await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30)
-    except KeyboardInterrupt:
-        logger.info("KEYBOARD INTERUPT")
+
+    async def worker() -> None:
+        while True:
+            msg = await queue.get()
+            try:
+                reply = await handle_message(msg, dedupe, llm, store)
+                if reply is not None:
+                    await client.send_message(reply)
+                    logger.info("RECIEVED: %s; SENT: %s", msg.text, reply.text)
+            except TransportError as exc:
+                logger.warning("Failed to send reply: %s", exc)
+            finally:
+                queue.task_done()
+
+    worker_task = asyncio.create_task(worker())
+    try:
+        await poller()
     finally:
-        llm.close()
-        client.close()
+        worker_task.cancel()
+        await asyncio.gather(worker_task, return_exceptions=True)
+        await llm.close()
+        await client.close()
+        store.close()
+
+
+def main() -> None:
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        logging.getLogger(__name__).info("Stopped Operations")

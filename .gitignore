@@ -22,7 +22,8 @@ dist/
 *.sqlite
 *.sqlite3
 *.log
-
+*.db-shm
+*.db-wal
 # OS / Editor
 .DS_Store
 .idea/
