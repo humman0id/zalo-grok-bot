@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     app_env: Literal["dev", "prod"] = "dev"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     bot_token: SecretStr
+    llm_base_url: str
+    llm_api_key: SecretStr
+    llm_model: str
+    llm_timeout_s: float = 60.0
+    llm_max_token: int = 2000
 
 
 def load_settings() -> Settings:

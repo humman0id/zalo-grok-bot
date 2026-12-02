@@ -16,3 +16,10 @@ class IncomingMessage:
 class OutgoingMessage:
     chat_id: str
     text: str
+
+
+@dataclass(frozen=True)
+class LLMResponse:
+    text: str
+    elapsed_s: float
+    completion_tokens: int | None = None
