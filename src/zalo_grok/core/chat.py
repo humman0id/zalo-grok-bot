@@ -39,8 +39,6 @@ async def handle_message(
         logger.warning("LLMError: %s", exc)
         return OutgoingMessage(msg.chat_id, "Failed to generate a response.")
     text = response.text
-    if len(text) > 2000:
-        text = text[:1997] + "..."
     store.add_message(chat_id=msg.chat_id, role="user", content=msg.text)
     store.add_message(chat_id=msg.chat_id, role="assistant", content=text)
     return OutgoingMessage(msg.chat_id, text)

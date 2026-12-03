@@ -1,5 +1,5 @@
 from zalo_grok.core.models import IncomingMessage
-from zalo_grok.transport.zalo import parse_update
+from zalo_grok.transport.zalo import parse_update, split_text
 
 
 def test_valid_msg():
@@ -75,4 +75,22 @@ def test_timeout():
 
 
 def test_malformed():
-    assert parse_update({"ok": True, "result": {}}) == None
+    assert parse_update({"ok": True, "result": {}}) is None
+
+
+def test_split_text_short_unchanged():
+    assert split_text("hello world", limit=2000) == ["hello world"]
+
+
+def test_split_text_prefers_paragraph_or_word_boundary():
+    text = ("para one " * 10).strip() + "\n\n" + ("para two " * 10).strip()
+    chunks = split_text(text, limit=100)
+    assert len(chunks) == 2
+    assert all(len(c) <= 100 for c in chunks)
+    assert chunks[0].startswith("para one")
+    assert chunks[1].startswith("para two")
+
+
+def test_split_text_hard_cuts_when_no_whitespace():
+    chunks = split_text("a" * 4500, limit=2000)
+    assert [len(c) for c in chunks] == [2000, 2000, 500]

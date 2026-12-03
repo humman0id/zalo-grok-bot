@@ -4,6 +4,23 @@ from zalo_grok.core.models import IncomingMessage, OutgoingMessage
 from zalo_grok.errors import AuthError, TransportError
 
 
+def split_text(text: str, limit: int = 2000) -> list[str]:
+    chunks: list[str] = []
+    while len(text) > limit:
+        cut = max(
+            text.rfind("\n\n", 0, limit + 1),
+            text.rfind("\n", 0, limit + 1),
+            text.rfind(" ", 0, limit + 1),
+        )
+        if cut <= 0:
+            cut = limit
+        chunks.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    if text:
+        chunks.append(text)
+    return chunks
+
+
 def parse_update(payload: dict) -> IncomingMessage | None:
     if payload.get("error_code") == 408:
         return None
@@ -73,24 +90,25 @@ class ZaloClient:
         return parse_update(data)
 
     async def send_message(self, msg: OutgoingMessage) -> None:
-        try:
-            res = await self._client.post(
-                f"{self._base_url}/sendMessage",
-                json={"chat_id": msg.chat_id, "text": msg.text},
-            )
-        except httpx.HTTPError:
-            raise TransportError("Network error calling sendMessage") from None
-        if res.status_code == 401 or res.status_code == 403:
-            raise AuthError("Invalid bot token!")
-        if res.status_code != 200:
-            raise TransportError()
-        try:
-            data = res.json()
-        except ValueError:
-            raise TransportError("Invalid JSON form Zalo") from None
-        if data.get("error_code") in (401, 403):
-            raise AuthError("Invalid bot token!")
-        if not data.get("ok"):
-            raise TransportError(
-                f"{data.get('error_code')} | {data.get('description')}"
-            )
+        for chunk in split_text(msg.text):
+            try:
+                res = await self._client.post(
+                    f"{self._base_url}/sendMessage",
+                    json={"chat_id": msg.chat_id, "text": chunk},
+                )
+            except httpx.HTTPError:
+                raise TransportError("Network error calling sendMessage") from None
+            if res.status_code == 401 or res.status_code == 403:
+                raise AuthError("Invalid bot token!")
+            if res.status_code != 200:
+                raise TransportError(f"HTTPS {res.status_code}")
+            try:
+                data = res.json()
+            except ValueError:
+                raise TransportError("Invalid JSON from Zalo") from None
+            if data.get("error_code") in (401, 403):
+                raise AuthError("Invalid bot token!")
+            if not data.get("ok"):
+                raise TransportError(
+                    f"{data.get('error_code')} | {data.get('description')}"
+                )

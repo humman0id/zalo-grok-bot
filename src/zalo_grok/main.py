@@ -62,6 +62,8 @@ async def run() -> None:
                     logger.info("RECIEVED: %s; SENT: %s", msg.text, reply.text)
             except TransportError as exc:
                 logger.warning("Failed to send reply: %s", exc)
+            except Exception:
+                logger.exception("Unhandled worker error")
             finally:
                 queue.task_done()
 

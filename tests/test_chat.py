@@ -90,16 +90,18 @@ def test_llm_error_returns_fallback_and_does_not_save_history():
         store.close()
 
 
-def test_long_reply_clamped_to_2000_chars():
+def test_long_reply_preserved_untruncated_for_core_and_store():
     store = ConversationStore(":memory:")
     try:
         msg = IncomingMessage("1", "chat_1", "user_1", False, "Write an essay")
+        long_text = "a" * 2500
         reply = asyncio.run(
-            handle_message(msg, MessageDeduplicator(), FakeLLM("a" * 2500), store)
+            handle_message(msg, MessageDeduplicator(), FakeLLM(long_text), store)
         )
-        assert reply is not None
-        assert len(reply.text) == 2000
-        assert reply.text.endswith("...")
+        assert reply == OutgoingMessage("chat_1", long_text)
+        assert store.get_recent_messages("chat_1")[-1] == ChatMessage(
+            role="assistant", content=long_text
+        )
     finally:
         store.close()
 

@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 zalo_grok = "zalo_grok.main:main"
+zalo_grok_cli = "zalo_grok.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11.19,<0.12.0"]
