@@ -1,0 +1,70 @@
+import asyncio
+
+import httpx
+
+from zalo_grok.core.models import SearchResult
+from zalo_grok.core.prompts import format_search_results
+from zalo_grok.errors import SearchError
+
+__all__ = ["SearchClient", "format_search_results"]
+
+
+class SearchClient:
+    def __init__(self, search_api_key: str, timeout_s: float = 10.0) -> None:
+        self._client = httpx.AsyncClient(timeout=timeout_s)
+        self._search_api_key = search_api_key
+        self._timeout_s = timeout_s
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def search(self, query: str, max_results: int = 5) -> list[SearchResult]:
+        for attempt in range(2):
+            try:
+                res = await self._client.post(
+                    "https://api.tavily.com/search",
+                    headers={
+                        "Authorization": f"Bearer {self._search_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "query": query,
+                        "search_depth": "basic",
+                        "max_results": max_results,
+                        "include_answer": False,
+                    },
+                )
+            except httpx.HTTPError:
+                if attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                raise SearchError("Network error calling search") from None
+            if res.status_code >= 500 and attempt == 0:
+                await asyncio.sleep(0.5)
+                continue
+            break
+
+        if res.status_code != 200:
+            raise SearchError(f"Search HTTP {res.status_code}")
+
+        try:
+            data = res.json()
+        except ValueError:
+            raise SearchError("Response invalid format") from None
+
+        raw_results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(raw_results, list):
+            raise SearchError("Unexpected search response shape")
+
+        out: list[SearchResult] = []
+        for result in raw_results:
+            if not isinstance(result, dict):
+                continue
+            out.append(
+                SearchResult(
+                    title=str(result.get("title") or ""),
+                    url=str(result.get("url") or ""),
+                    content=str(result.get("content") or "")[:500],
+                )
+            )
+        return out

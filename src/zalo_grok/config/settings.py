@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 60.0
     llm_max_token: int = 2000
     db_path: str = "data/bot.db"
+    search_api_key: SecretStr | None = None
+    persona_path: str = "prompts/persona.md"
 
 
 def load_settings() -> Settings:

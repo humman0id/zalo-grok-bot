@@ -6,9 +6,11 @@ from zalo_grok.config.settings import load_settings
 from zalo_grok.core.chat import handle_message
 from zalo_grok.core.dedupe import MessageDeduplicator
 from zalo_grok.core.models import IncomingMessage
+from zalo_grok.core.prompts import load_persona
 from zalo_grok.core.store import ConversationStore
 from zalo_grok.errors import AuthError, TransportError
 from zalo_grok.llm.client import LLMClient
+from zalo_grok.tools.search import SearchClient
 from zalo_grok.transport.zalo import ZaloClient
 
 
@@ -21,6 +23,12 @@ async def run() -> None:
     logger = logging.getLogger(__name__)
     store = ConversationStore(settings.db_path)
     queue: asyncio.Queue[IncomingMessage] = asyncio.Queue(maxsize=10)
+    persona = load_persona(settings.persona_path)
+    search = (
+        SearchClient(settings.search_api_key.get_secret_value())
+        if settings.search_api_key is not None
+        else None
+    )
     llm = LLMClient(
         settings.llm_base_url,
         settings.llm_api_key.get_secret_value(),
@@ -56,7 +64,9 @@ async def run() -> None:
         while True:
             msg = await queue.get()
             try:
-                reply = await handle_message(msg, dedupe, llm, store)
+                reply = await handle_message(
+                    msg, dedupe, llm, store, persona, search=search
+                )
                 if reply is not None:
                     await client.send_message(reply)
                     logger.info("RECIEVED: %s; SENT: %s", msg.text, reply.text)
@@ -67,12 +77,23 @@ async def run() -> None:
             finally:
                 queue.task_done()
 
-    worker_task = asyncio.create_task(worker())
+    worker_task = None
     try:
+        try:
+            await client.load_bot_name()
+        except AuthError:
+            logger.error("Auth Error - Check Bot Token")
+            return
+        except TransportError as exc:
+            logger.warning("Failed to call getMe: %s", exc)
+        worker_task = asyncio.create_task(worker())
         await poller()
     finally:
-        worker_task.cancel()
-        await asyncio.gather(worker_task, return_exceptions=True)
+        if worker_task is not None:
+            worker_task.cancel()
+            await asyncio.gather(worker_task, return_exceptions=True)
+        if search is not None:
+            await search.close()
         await llm.close()
         await client.close()
         store.close()

@@ -94,3 +94,91 @@ def test_split_text_prefers_paragraph_or_word_boundary():
 def test_split_text_hard_cuts_when_no_whitespace():
     chunks = split_text("a" * 4500, limit=2000)
     assert [len(c) for c in chunks] == [2000, 2000, 500]
+
+
+def test_group_mention_stripped_for_commands_and_prompts():
+    payload = {
+        "ok": True,
+        "result": {
+            "message": {
+                "chat": {"id": "zgr-ed31ca8083ee6ab033ff", "chat_type": "GROUP"},
+                "text": "@Bot AI Agent Grok /reset",
+                "message_id": "6b15e66c53b572ec2ba3",
+                "date": 1796303877177,
+                "message_type": "CHAT_TEXT",
+                "from": {
+                    "id": "2600caf5bbbe52e00baf",
+                    "is_bot": False,
+                    "display_name": "BÌnh",
+                },
+            },
+            "event_name": "message.text.received",
+        },
+        "error_code": 0,
+    }
+    msg = parse_update(payload, bot_name="Bot AI Agent Grok")
+    assert msg == IncomingMessage(
+        message_id="6b15e66c53b572ec2ba3",
+        chat_id="zgr-ed31ca8083ee6ab033ff",
+        user_id="2600caf5bbbe52e00baf",
+        is_group=True,
+        text="/reset",
+        timestamp_ms=1796303877177,
+        display_name="BÌnh",
+    )
+
+
+def test_bare_group_mention_returns_none():
+    payload = {
+        "ok": True,
+        "result": {
+            "message": {
+                "chat": {"id": "zgr-ed31ca8083ee6ab033ff", "chat_type": "GROUP"},
+                "text": "@Bot AI Agent Grok",
+                "message_id": "6b15e66c53b572ec2ba3",
+                "date": 1796303877177,
+                "message_type": "CHAT_TEXT",
+                "from": {
+                    "id": "2600caf5bbbe52e00baf",
+                    "is_bot": False,
+                    "display_name": "BÌnh",
+                },
+            },
+            "event_name": "message.text.received",
+        },
+        "error_code": 0,
+    }
+    assert parse_update(payload, bot_name="Bot AI Agent Grok") is None
+
+
+def test_group_mention_stripped_anywhere_in_message():
+    def _group_payload(text: str) -> dict:
+        return {
+            "ok": True,
+            "result": {
+                "message": {
+                    "chat": {"id": "zgr-ed31ca8083ee6ab033ff", "chat_type": "GROUP"},
+                    "text": text,
+                    "message_id": "6b15e66c53b572ec2ba3",
+                    "date": 1796303877177,
+                    "message_type": "CHAT_TEXT",
+                    "from": {
+                        "id": "2600caf5bbbe52e00baf",
+                        "is_bot": False,
+                        "display_name": "BÌnh",
+                    },
+                },
+                "event_name": "message.text.received",
+            },
+            "error_code": 0,
+        }
+
+    trailing = parse_update(
+        _group_payload("Hi @Bot AI Agent Grok"), bot_name="Bot AI Agent Grok"
+    )
+    middle = parse_update(
+        _group_payload("Hey @Bot AI Agent Grok what time is it?"),
+        bot_name="Bot AI Agent Grok",
+    )
+    assert trailing is not None and trailing.text == "Hi"
+    assert middle is not None and middle.text == "Hey what time is it?"

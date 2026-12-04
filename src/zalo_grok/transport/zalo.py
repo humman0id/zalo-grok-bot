@@ -1,7 +1,12 @@
+import logging
+import re
+
 import httpx
 
 from zalo_grok.core.models import IncomingMessage, OutgoingMessage
 from zalo_grok.errors import AuthError, TransportError
+
+logger = logging.getLogger(__name__)
 
 
 def split_text(text: str, limit: int = 2000) -> list[str]:
@@ -21,7 +26,7 @@ def split_text(text: str, limit: int = 2000) -> list[str]:
     return chunks
 
 
-def parse_update(payload: dict) -> IncomingMessage | None:
+def parse_update(payload: dict, bot_name: str = "") -> IncomingMessage | None:
     if payload.get("error_code") == 408:
         return None
     if not payload.get("ok"):
@@ -38,6 +43,13 @@ def parse_update(payload: dict) -> IncomingMessage | None:
     display_name = sender.get("display_name")
     is_group = chat.get("chat_type") != "PRIVATE"
     text = message.get("text")
+    if is_group and text and bot_name:
+        mention = f"@{bot_name}"
+        if mention in text:
+            text = re.sub(r"[ \t]{2,}", " ", text.replace(mention, "")).strip()
+            if not text:
+                logger.info("Mentioned bot, yet no input.")
+                return None
     if not message_id or not chat_id or not user_id:
         return None
     if is_bot:
@@ -55,10 +67,36 @@ def parse_update(payload: dict) -> IncomingMessage | None:
 
 
 class ZaloClient:
-    def __init__(self, bot_token: str, poll_timeout: int = 30) -> None:
+    def __init__(self, bot_token: str, poll_timeout: int = 60) -> None:
         self._base_url = f"https://bot-api.zaloplatforms.com/bot{bot_token}"
         self._poll_timeout = poll_timeout
         self._client = httpx.AsyncClient(timeout=poll_timeout + 10)
+        self._bot_name = ""
+
+    async def load_bot_name(self) -> str:
+        try:
+            res = await self._client.post(
+                f"{self._base_url}/getMe",
+            )
+        except httpx.HTTPError:
+            raise TransportError("Network error calling getUpdates") from None
+        if res.status_code == 401 or res.status_code == 403:
+            raise AuthError()
+        elif res.status_code != 200:
+            raise TransportError(f"HTTP {res.status_code}")
+        try:
+            data = res.json()
+        except ValueError:
+            raise TransportError("Invalid JSON | Calling getMe") from None
+        if data.get("error_code") in (401, 403):
+            raise AuthError("Invalid bot token!")
+        if not data.get("ok"):
+            raise TransportError(
+                f"{data.get('error_code')} | {data.get('description')}"
+            )
+        logger.debug("Raw Zalo getMe: %s", data)
+        self._bot_name = (data.get("result") or {}).get("display_name") or ""
+        return self._bot_name
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -78,7 +116,7 @@ class ZaloClient:
         try:
             data = res.json()
         except ValueError:
-            raise TransportError("Invalid JSON from Zalo") from None
+            raise TransportError("Invalid JSON | Caling getUpdate") from None
         if data.get("error_code") == 408:
             return None
         if data.get("error_code") in (401, 403):
@@ -87,7 +125,8 @@ class ZaloClient:
             raise TransportError(
                 f"{data.get('error_code')} | {data.get('description')}"
             )
-        return parse_update(data)
+        logger.debug("Raw Zalo update: %s", data)
+        return parse_update(data, bot_name=self._bot_name)
 
     async def send_message(self, msg: OutgoingMessage) -> None:
         for chunk in split_text(msg.text):

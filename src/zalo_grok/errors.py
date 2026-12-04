@@ -16,3 +16,7 @@ class AuthError(TransportError):
 
 class LLMError(BotError):
     pass
+
+
+class SearchError(BotError):
+    pass
