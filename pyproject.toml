@@ -1,7 +1,7 @@
 [project]
 name = "zalo_grok"
 version = "0.1.0"
-description = "Add your description here"
+description = "Portable Grok-style AI assistant for Zalo with SQLite memory and live web search"
 readme = "README.md"
 authors = [
     { name = "humman0id", email = "140242520+humman0id@users.noreply.github.com" }
