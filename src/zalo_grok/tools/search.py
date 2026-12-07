@@ -1,12 +1,11 @@
 import asyncio
+from typing import Any
 
 import httpx
 
-from zalo_grok.core.models import SearchResult
+from zalo_grok.core.models import SearchResult, ToolContext, ToolSpec
 from zalo_grok.core.prompts import format_search_results
-from zalo_grok.errors import SearchError
-
-__all__ = ["SearchClient", "format_search_results"]
+from zalo_grok.errors import SearchError, ToolError
 
 
 class SearchClient:
@@ -68,3 +67,37 @@ class SearchClient:
                 )
             )
         return out
+
+
+class WebSearchToolSource:
+    def __init__(self, client: SearchClient):
+        self._client = client
+        self._spec = []
+
+    def list_specs(self) -> list[ToolSpec]:
+        self._spec = [
+            ToolSpec(
+                name="web_search",
+                description="Search the web for current, live or recent information,",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Concise web search query.",
+                        }
+                    },
+                    "required": ["query"],
+                },
+                scope="public",
+                always_loaded=True,
+            )
+        ]
+        return self._spec
+
+    async def call(self, name: str, arguments: dict[str, Any], ctx: ToolContext) -> str:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            raise ToolError("Missing search query")
+        raw_result = await self._client.search(query)
+        return format_search_results(raw_result)

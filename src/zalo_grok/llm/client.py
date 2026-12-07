@@ -33,6 +33,26 @@ def _serialize_message(m: ChatMessage) -> dict[str, Any]:
     return {"role": m.role, "content": m.content}
 
 
+def _extract_cached_tokens(resp: Any) -> int | None:
+    usage = getattr(resp, "usage", None)
+    if usage is not None:
+        details = getattr(usage, "prompt_tokens_details", None)
+        cached = (
+            getattr(details, "cached_tokens", None) if details is not None else None
+        )
+        if isinstance(cached, int):
+            return cached
+        flat = getattr(usage, "prompt_cache_hit_tokens", None)
+        if isinstance(flat, int):
+            return flat
+    timings = getattr(resp, "timings", None)
+    if isinstance(timings, dict):
+        cache_n = timings.get("cache_n")
+        if isinstance(cache_n, int):
+            return cache_n
+    return None
+
+
 class LLMClient:
     def __init__(
         self,
@@ -73,6 +93,8 @@ class LLMClient:
         except OpenAIError:
             raise LLMError("LLM request failed") from None
         tokens = resp.usage.completion_tokens if resp.usage else None
+        prompt_tokens = resp.usage.prompt_tokens if resp.usage else None
+        cached_tokens = _extract_cached_tokens(resp)
         if not resp.choices or not resp.choices[0].message:
             raise LLMError("LLM returned empty response")
         msg = resp.choices[0].message
@@ -93,18 +115,33 @@ class LLMClient:
             )
             raise LLMError("LLM returned empty response")
         elapsed_s = time.perf_counter() - start
+        tok_s = (
+            float(tokens / elapsed_s) if (tokens is not None and elapsed_s > 0) else 0.0
+        )
+        cache_pct = (
+            f"{(cached_tokens / prompt_tokens) * 100:.0f}%"
+            if (
+                cached_tokens is not None
+                and prompt_tokens is not None
+                and prompt_tokens > 0
+            )
+            else "n/a"
+        )
         logger.info(
-            "tokens: %s | elapsed time: %.2f | tok/s: %.1f | tool_calls: %d",
+            "in: %s (cached: %s, %s) | out: %s | elapsed: %.2fs | tok/s: %.1f | tool_calls: %d",
+            prompt_tokens,
+            cached_tokens,
+            cache_pct,
             tokens,
             elapsed_s,
-            float(tokens / elapsed_s)
-            if (tokens is not None and elapsed_s > 0)
-            else 0.0,
+            tok_s,
             len(tool_calls),
         )
         return LLMResponse(
             content,
             elapsed_s=elapsed_s,
             completion_tokens=tokens,
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
             tool_calls=tool_calls,
         )

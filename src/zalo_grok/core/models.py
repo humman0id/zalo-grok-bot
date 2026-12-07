@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,8 @@ class LLMResponse:
     text: str
     elapsed_s: float
     completion_tokens: int | None = None
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
     tool_calls: tuple[ToolCall, ...] = ()
 
 
@@ -47,3 +49,29 @@ class SearchResult:
     title: str
     url: str
     content: str
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    user_id: str
+    chat_id: str
+    is_group: bool
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    scope: Literal["public", "owner_only", "user_oauth"] = "public"
+    always_loaded: bool = False
+
+    def to_openai_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }

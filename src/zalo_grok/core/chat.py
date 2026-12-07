@@ -8,32 +8,27 @@ from zalo_grok.core.models import (
     IncomingMessage,
     LLMResponse,
     OutgoingMessage,
-    SearchResult,
     ToolCall,
+    ToolContext,
+    ToolSpec,
 )
-from zalo_grok.core.prompts import build_system_prompt, format_search_results
+from zalo_grok.core.prompts import build_system_prompt
 from zalo_grok.core.store import ConversationStore
-from zalo_grok.errors import LLMError, SearchError
+from zalo_grok.core.tools import ToolRegistry
+from zalo_grok.errors import LLMError
 
 logger = logging.getLogger(__name__)
 
-WEB_SEARCH_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "web_search",
-        "description": "Search the web for current, live, or recent information.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Concise web search query.",
-                }
-            },
-            "required": ["query"],
-        },
+
+LOAD_TOOL_SPEC = ToolSpec(
+    name="load_tools",
+    description="Load on-demand tools",
+    parameters={
+        "type": "object",
+        "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+        "required": ["names"],
     },
-}
+).to_openai_schema()
 
 
 class Generator(Protocol):
@@ -44,30 +39,116 @@ class Generator(Protocol):
     ) -> LLMResponse: ...
 
 
-class SearchProvider(Protocol):
-    async def search(self, query: str, max_results: int = 5) -> list[SearchResult]: ...
-
-
-async def _execute_tool_call(call: ToolCall, search: SearchProvider) -> str:
-    if call.name != "web_search":
-        return f"Unknown tool: {call.name}"
+async def _execute_tool_call(
+    call: ToolCall,
+    registry: ToolRegistry,
+    ctx: ToolContext,
+    active_schemas: dict[str, dict[str, Any]],
+) -> str:
     try:
         args = json.loads(call.arguments)
     except (json.JSONDecodeError, TypeError):
         return "Invalid tool arguments."
-    query = str(args.get("query") or "").strip() if isinstance(args, dict) else ""
-    if not query:
-        return "Missing search query."
-    logger.info("Tool call: web_search(query=%r)", query)
-    try:
-        results = await search.search(query)
-    except SearchError as exc:
-        logger.warning("SearchError: %s", exc)
+    if not isinstance(args, dict):
+        return "Invalid tool arguments."
+    if call.name == "load_tools":
+        names = args.get("names")
+        if not isinstance(names, list):
+            return "Invalid tool arguments."
+        loaded: list[str] = []
+        for raw_names in names:
+            spec = registry.get_spec(str(raw_names), ctx)
+            if spec is not None:
+                loaded.append(spec.name)
+                active_schemas[spec.name] = spec.to_openai_schema()
         return (
-            "Web search is currently unavailable. Answer using your own knowledge "
-            "and clearly note that live search could not be reached."
+            f"Loaded tools: {' '.join(loaded)}"
+            if loaded
+            else "No matching tools available"
         )
-    return format_search_results(results)
+    return await registry.execute(call.name, args, ctx)
+
+
+def _format_stats_footer(
+    responses: list[LLMResponse],
+    tool_calls_count: int,
+) -> str:
+    total_elapsed = sum(r.elapsed_s for r in responses)
+    out_tokens = [
+        r.completion_tokens for r in responses if r.completion_tokens is not None
+    ]
+    in_tokens = [r.prompt_tokens for r in responses if r.prompt_tokens is not None]
+    cached_list = [r.cached_tokens for r in responses if r.cached_tokens is not None]
+
+    parts: list[str] = []
+    if out_tokens and total_elapsed > 0:
+        total_out = sum(out_tokens)
+        parts.append(f"{total_out / total_elapsed:.1f} tok/s")
+    parts.append(f"{total_elapsed:.2f}s")
+
+    if in_tokens:
+        total_in = sum(in_tokens)
+        if cached_list and total_in > 0:
+            total_cached = sum(cached_list)
+            pct = (total_cached / total_in) * 100
+            parts.append(f"in: {total_in} ({total_cached} cached, {pct:.0f}%)")
+        else:
+            parts.append(f"in: {total_in}")
+    if out_tokens:
+        parts.append(f"out: {sum(out_tokens)}")
+    parts.append(f"llm: {len(responses)}")
+    parts.append(f"tools: {tool_calls_count}")
+    return f"[{' | '.join(parts)}]"
+
+
+def _split_for_compaction(
+    rows, keep_chars
+) -> tuple[list[tuple[int, ChatMessage]], list[tuple[int, ChatMessage]]]:
+    if len(rows) < 2:
+        return ([], rows)
+    tail_chars = 0
+    cut = 0
+    for i in range(len(rows) - 1, -1, -1):
+        tail_chars += len(rows[i][1].content)
+        if tail_chars >= keep_chars:
+            cut = i
+            break
+    if 0 < cut < len(rows) - 1 and rows[cut][1].role == "assistant":
+        cut += 1
+    return (rows[:cut], rows[cut:])
+
+
+async def _compact_window(
+    chat_id, store, llm, summary, rows, keep_chars
+) -> tuple[str, list[tuple[int, ChatMessage]]]:
+    older, kept = _split_for_compaction(rows, keep_chars)
+    if not older:
+        return (
+            summary,
+            rows,
+        )  # if there's no older messages, i.e no split, then return summary and rows, i.e current summary and rows - no change
+    parts: list[str] = []
+    if summary.strip():
+        parts.append(f"Previous summary:\n{summary.strip()}")
+    parts.append("\n".join(f"{m.role}: {m.content}" for _, m in older))
+    transcript = "\n\n".join(parts)
+    compact_messages = [
+        ChatMessage(
+            role="system",
+            content="Summarize the conversation concisely, preserving key facts, names, decisions, and open tasks.",
+        ),
+        ChatMessage(
+            role="user",
+            content=transcript,
+        ),
+    ]
+    try:
+        resp = await llm.generate(messages=compact_messages, tools=None)
+    except LLMError as exc:
+        logger.warning("Compaction LLMError: %s", exc)
+        return (summary, rows)
+    store.save_compaction(chat_id, resp.text, kept[0][0])
+    return (resp.text, kept)
 
 
 async def handle_message(
@@ -76,8 +157,10 @@ async def handle_message(
     llm: Generator,
     store: ConversationStore,
     persona: str = "",
-    search: SearchProvider | None = None,
-    max_tool_steps: int = 2,
+    tools: ToolRegistry | None = None,
+    max_tool_steps: int = 4,
+    show_stats: bool = False,
+    compact_max_chars: int = 24000,
 ) -> OutgoingMessage | None:
     if dedupe.is_duplicate(msg.message_id):
         return None
@@ -86,22 +169,66 @@ async def handle_message(
     if msg.text.strip() == "/reset":
         store.clear_chat(msg.chat_id)
         return OutgoingMessage(msg.chat_id, "Conversation cleared.")
+    summary, rows = store.get_window(msg.chat_id)
+    if msg.text.strip() == "/compact":
+        total_chars = sum(len(m.content) for _, m in rows)
+        _, kept = await _compact_window(
+            chat_id=msg.chat_id,
+            store=store,
+            llm=llm,
+            summary=summary,
+            rows=rows,
+            keep_chars=total_chars // 2,
+        )
+        if len(kept) < len(rows):
+            return OutgoingMessage(msg.chat_id, "Conversation compacted.")
+        return OutgoingMessage(msg.chat_id, "Nothing to compact yet")
 
-    history = store.get_recent_messages(msg.chat_id)
+    ctx = ToolContext(user_id=msg.user_id, chat_id=msg.chat_id, is_group=msg.is_group)
+    active_schemas: dict[
+        str, dict[str, Any]
+    ] = {}  # init on_demand as list[tool_spec] too
+    on_demand: list[ToolSpec] = []
+    if tools is not None:
+        for spec in tools.initial_specs(ctx):
+            active_schemas[spec.name] = spec.to_openai_schema()
+        on_demand = tools.on_demand_specs(ctx)
+        if on_demand:
+            active_schemas["load_tools"] = LOAD_TOOL_SPEC
+    if len(summary) + sum(len(m.content) for _, m in rows) > compact_max_chars:
+        summary, rows = await _compact_window(
+            chat_id=msg.chat_id,
+            store=store,
+            llm=llm,
+            summary=summary,
+            rows=rows,
+            keep_chars=compact_max_chars // 2,
+        )
+    history = [m for _, m in rows]
     messages: list[ChatMessage] = [
         ChatMessage(
             role="system",
-            content=build_system_prompt(persona, search_enabled=search is not None),
+            content=build_system_prompt(
+                persona,
+                search_enabled="web_search" in active_schemas,
+                on_demand_tools=on_demand,
+                summary=summary,
+            ),
         ),
         *history,
         ChatMessage(role="user", content=msg.text),
     ]
-    tools = [WEB_SEARCH_TOOL] if search is not None else None
+
+    responses: list[LLMResponse] = []
+    tool_calls_count = 0
+    tools_used: list[str] = []
 
     try:
         for _ in range(max_tool_steps):
-            response = await llm.generate(messages=messages, tools=tools)
-            if not response.tool_calls or search is None:
+            tool_schemas = list(active_schemas.values()) or None
+            response = await llm.generate(messages=messages, tools=tool_schemas)
+            responses.append(response)
+            if not response.tool_calls or tools is None:
                 break
             messages.append(
                 ChatMessage(
@@ -111,7 +238,10 @@ async def handle_message(
                 )
             )
             for call in response.tool_calls:
-                tool_output = await _execute_tool_call(call, search)
+                tool_calls_count += 1
+                if call.name != "load_tools":
+                    tools_used.append(f"{call.name}({call.arguments[:120]})")
+                tool_output = await _execute_tool_call(call, tools, ctx, active_schemas)
                 messages.append(
                     ChatMessage(
                         role="tool",
@@ -121,6 +251,7 @@ async def handle_message(
                 )
         else:
             response = await llm.generate(messages=messages, tools=None)
+            responses.append(response)
     except LLMError as exc:
         logger.warning("LLMError: %s", exc)
         return OutgoingMessage(msg.chat_id, "Failed to generate a response.")
@@ -129,6 +260,14 @@ async def handle_message(
     if not text:
         return OutgoingMessage(msg.chat_id, "Failed to generate a response.")
 
+    stored_text = (
+        f"[Tools called: {', '.join(tools_used)}]\n{text}" if tools_used else text
+    )
     store.add_message(chat_id=msg.chat_id, role="user", content=msg.text)
-    store.add_message(chat_id=msg.chat_id, role="assistant", content=text)
-    return OutgoingMessage(msg.chat_id, text)
+    store.add_message(chat_id=msg.chat_id, role="assistant", content=stored_text)
+    display_text = (
+        f"{text}\n\n{_format_stats_footer(responses, tool_calls_count)}"
+        if show_stats
+        else text
+    )
+    return OutgoingMessage(msg.chat_id, display_text)

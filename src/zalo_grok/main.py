@@ -8,9 +8,11 @@ from zalo_grok.core.dedupe import MessageDeduplicator
 from zalo_grok.core.models import IncomingMessage
 from zalo_grok.core.prompts import load_persona
 from zalo_grok.core.store import ConversationStore
+from zalo_grok.core.tools import ToolRegistry
 from zalo_grok.errors import AuthError, TransportError
 from zalo_grok.llm.client import LLMClient
-from zalo_grok.tools.search import SearchClient
+from zalo_grok.tools.clock import ClockToolSource
+from zalo_grok.tools.search import SearchClient, WebSearchToolSource
 from zalo_grok.transport.zalo import ZaloClient
 
 
@@ -24,10 +26,16 @@ async def run() -> None:
     store = ConversationStore(settings.db_path)
     queue: asyncio.Queue[IncomingMessage] = asyncio.Queue(maxsize=10)
     persona = load_persona(settings.persona_path)
-    search = (
-        SearchClient(settings.search_api_key.get_secret_value())
+    search_key = (
+        settings.search_api_key.get_secret_value().strip()
         if settings.search_api_key is not None
-        else None
+        else ""
+    )
+    search = (SearchClient(search_key)) if search_key else None
+    registry = ToolRegistry(
+        [WebSearchToolSource(search), ClockToolSource()]
+        if search
+        else [ClockToolSource()]
     )
     llm = LLMClient(
         settings.llm_base_url,
@@ -65,7 +73,14 @@ async def run() -> None:
             msg = await queue.get()
             try:
                 reply = await handle_message(
-                    msg, dedupe, llm, store, persona, search=search
+                    msg,
+                    dedupe,
+                    llm,
+                    store,
+                    persona,
+                    tools=registry,
+                    show_stats=settings.show_stats,
+                    compact_max_chars=settings.compact_max_chars,
                 )
                 if reply is not None:
                     await client.send_message(reply)

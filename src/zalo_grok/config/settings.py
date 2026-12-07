@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     db_path: str = "data/bot.db"
     search_api_key: SecretStr | None = None
     persona_path: str = "prompts/persona.md"
+    show_stats: bool = True
+    compact_max_chars: int = 24000
 
 
 def load_settings() -> Settings:

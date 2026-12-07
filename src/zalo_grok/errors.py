@@ -18,5 +18,9 @@ class LLMError(BotError):
     pass
 
 
-class SearchError(BotError):
+class ToolError(BotError):
+    pass
+
+
+class SearchError(ToolError):
     pass
