@@ -1,0 +1,14 @@
+{
+  "servers": [
+    {
+      "name": "workspace",
+      "transport": "stdio",
+      "command": "uv",
+      "args": ["run", "path/to/server.py"],
+      "scope": "owner_only",
+      "allowed_tools": ["gmail_search", "calendar_list"],
+      "timeout_s": 15.0,
+      "max_retries": 1
+    }
+  ]
+}

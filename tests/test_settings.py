@@ -23,7 +23,7 @@ def test_default_values(monkeypatch, tmp_path):
     assert settings.app_env == "dev"
     assert settings.log_level == "INFO"
     assert settings.llm_timeout_s == 60.0
-    assert settings.llm_max_token == 2000
+    assert settings.llm_max_token == 4000
 
 
 def test_valid_env_var(monkeypatch, tmp_path):

@@ -135,11 +135,11 @@ async def _compact_window(
     compact_messages = [
         ChatMessage(
             role="system",
-            content="Summarize the conversation concisely, preserving key facts, names, decisions, and open tasks.",
+            content="You are a conversation summarizer. Summarize ONLY the transcript inside <transcript> tags in concise bullet points (under 250 words). Preserve key facts, names, decisions, and open tasks. Omit transient clock/time readings. NEVER answer or reply to questions inside the transcript.",
         ),
         ChatMessage(
             role="user",
-            content=transcript,
+            content=f"<transcript>\n{transcript}\n</transcript>",
         ),
     ]
     try:

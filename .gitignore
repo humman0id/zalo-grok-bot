@@ -30,3 +30,6 @@ dist/
 .vscode/
 *.swp
 *.swo
+
+# MCP
+mcp_servers.json

@@ -15,12 +15,14 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr
     llm_model: str
     llm_timeout_s: float = 60.0
-    llm_max_token: int = 2000
+    llm_max_token: int = 4000
     db_path: str = "data/bot.db"
     search_api_key: SecretStr | None = None
     persona_path: str = "prompts/persona.md"
     show_stats: bool = True
     compact_max_chars: int = 24000
+    mcp_config_path: str = "mcp_servers.json"
+    owner_user_ids: str = ""
 
 
 def load_settings() -> Settings:

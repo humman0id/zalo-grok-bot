@@ -12,6 +12,10 @@ from zalo_grok.core.tools import ToolRegistry
 from zalo_grok.errors import AuthError, TransportError
 from zalo_grok.llm.client import LLMClient
 from zalo_grok.tools.clock import ClockToolSource
+from zalo_grok.tools.mcp import (
+    connect_mcp_sources,
+    load_mcp_configs,
+)
 from zalo_grok.tools.search import SearchClient, WebSearchToolSource
 from zalo_grok.transport.zalo import ZaloClient
 
@@ -31,12 +35,18 @@ async def run() -> None:
         if settings.search_api_key is not None
         else ""
     )
-    search = (SearchClient(search_key)) if search_key else None
-    registry = ToolRegistry(
-        [WebSearchToolSource(search), ClockToolSource()]
-        if search
-        else [ClockToolSource()]
+    mcp_sources = await connect_mcp_sources(
+        load_mcp_configs(settings.mcp_config_path)
     )
+
+    search = (SearchClient(search_key)) if search_key else None
+    sources = (
+        [WebSearchToolSource(search), ClockToolSource(), *mcp_sources]
+        if search
+        else [ClockToolSource(), *mcp_sources]
+    )
+    owners = {u.strip() for u in settings.owner_user_ids.split(",") if u.strip()}
+    registry = ToolRegistry(sources=sources, owner_user_ids=owners)
     llm = LLMClient(
         settings.llm_base_url,
         settings.llm_api_key.get_secret_value(),
@@ -112,6 +122,12 @@ async def run() -> None:
         await llm.close()
         await client.close()
         store.close()
+        for s in reversed(mcp_sources):
+            try:
+                await s.close()
+            except Exception:
+                logger.exception("Error closing MCP source")
+
 
 
 def main() -> None:
