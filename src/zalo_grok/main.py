@@ -46,7 +46,6 @@ async def run() -> None:
         else [ClockToolSource(), *mcp_sources]
     )
     owners = {u.strip() for u in settings.owner_user_ids.split(",") if u.strip()}
-    registry = ToolRegistry(sources=sources, owner_user_ids=owners)
     llm = LLMClient(
         settings.llm_base_url,
         settings.llm_api_key.get_secret_value(),
@@ -88,7 +87,7 @@ async def run() -> None:
                     llm,
                     store,
                     persona,
-                    tools=registry,
+                    tools = ToolRegistry(sources=sources, owner_user_ids=owners),
                     show_stats=settings.show_stats,
                     compact_max_chars=settings.compact_max_chars,
                 )
@@ -122,11 +121,16 @@ async def run() -> None:
         await llm.close()
         await client.close()
         store.close()
+        cancelled=False
         for s in reversed(mcp_sources):
             try:
                 await s.close()
+            except asyncio.CancelledError:
+                cancelled = True
             except Exception:
                 logger.exception("Error closing MCP source")
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 
