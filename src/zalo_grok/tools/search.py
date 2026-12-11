@@ -9,7 +9,12 @@ from zalo_grok.errors import SearchError, ToolError
 
 
 class SearchClient:
-    def __init__(self, search_api_key: str, search_url: str = "https://api.tavily.com/search", timeout_s: float = 10.0) -> None:
+    def __init__(
+        self,
+        search_api_key: str,
+        search_url: str = "https://api.tavily.com/search",
+        timeout_s: float = 10.0,
+    ) -> None:
         self._client = httpx.AsyncClient(timeout=timeout_s)
         self._search_api_key = search_api_key
         self._timeout_s = timeout_s
@@ -29,9 +34,9 @@ class SearchClient:
                     },
                     json={
                         "query": query,
-                        #"search_depth": "basic",
-                        #"max_results": max_results,
-                        #"include_answer": False,
+                        # "search_depth": "basic",
+                        # "max_results": max_results,
+                        # "include_answer": False,
                         "limit": max_results,
                     },
                 )

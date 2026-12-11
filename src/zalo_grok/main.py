@@ -35,9 +35,7 @@ async def run() -> None:
         if settings.search_api_key is not None
         else ""
     )
-    mcp_sources = await connect_mcp_sources(
-        load_mcp_configs(settings.mcp_config_path)
-    )
+    mcp_sources = await connect_mcp_sources(load_mcp_configs(settings.mcp_config_path))
 
     search = (SearchClient(search_key)) if search_key else None
     sources = (
@@ -87,7 +85,7 @@ async def run() -> None:
                     llm,
                     store,
                     persona,
-                    tools = ToolRegistry(sources=sources, owner_user_ids=owners),
+                    tools=ToolRegistry(sources=sources, owner_user_ids=owners),
                     show_stats=settings.show_stats,
                     compact_max_chars=settings.compact_max_chars,
                 )
@@ -121,7 +119,7 @@ async def run() -> None:
         await llm.close()
         await client.close()
         store.close()
-        cancelled=False
+        cancelled = False
         for s in reversed(mcp_sources):
             try:
                 await s.close()
@@ -131,7 +129,6 @@ async def run() -> None:
                 logger.exception("Error closing MCP source")
         if cancelled:
             raise asyncio.CancelledError
-
 
 
 def main() -> None:
