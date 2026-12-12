@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     compact_max_chars: int = 24000
     mcp_config_path: str = "mcp_servers.json"
     owner_user_ids: str = ""
+    max_tool_steps: int = 5
 
 
 def load_settings() -> Settings:

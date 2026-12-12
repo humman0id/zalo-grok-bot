@@ -25,6 +25,7 @@ async def run() -> None:
     logger = logging.getLogger(__name__)
     dedupe = MessageDeduplicator(1000)
     store = ConversationStore(settings.db_path)
+    max_tool_steps = settings.max_tool_steps
     persona = load_persona(settings.persona_path)
     search_key = (
         settings.search_api_key.get_secret_value().strip()
@@ -68,11 +69,12 @@ async def run() -> None:
                 store,
                 persona,
                 tools=ToolRegistry(sources=sources, owner_user_ids=owners),
+                max_tool_steps=max_tool_steps,
                 show_stats=settings.show_stats,
                 compact_max_chars=settings.compact_max_chars,
             )
             if reply is not None:
-                logger.info("RECIEVED: %s; SENT: %s", msg.text, reply.text)
+                print(f"Bot: {reply.text}")
     except EOFError:
         logger.info("EXIT")
     finally:

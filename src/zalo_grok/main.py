@@ -30,6 +30,7 @@ async def run() -> None:
     store = ConversationStore(settings.db_path)
     queue: asyncio.Queue[IncomingMessage] = asyncio.Queue(maxsize=10)
     persona = load_persona(settings.persona_path)
+    max_tool_steps = settings.max_tool_steps
     search_key = (
         settings.search_api_key.get_secret_value().strip()
         if settings.search_api_key is not None
@@ -86,6 +87,7 @@ async def run() -> None:
                     store,
                     persona,
                     tools=ToolRegistry(sources=sources, owner_user_ids=owners),
+                    max_tool_steps=max_tool_steps,
                     show_stats=settings.show_stats,
                     compact_max_chars=settings.compact_max_chars,
                 )

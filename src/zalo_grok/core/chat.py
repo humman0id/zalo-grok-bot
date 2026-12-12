@@ -158,7 +158,7 @@ async def handle_message(
     store: ConversationStore,
     persona: str = "",
     tools: ToolRegistry | None = None,
-    max_tool_steps: int = 4,
+    max_tool_steps: int = 5,
     show_stats: bool = False,
     compact_max_chars: int = 24000,
 ) -> OutgoingMessage | None:
@@ -240,7 +240,7 @@ async def handle_message(
             for call in response.tool_calls:
                 tool_calls_count += 1
                 if call.name != "load_tools":
-                    tools_used.append(f"{call.name}({call.arguments[:120]})")
+                   tools_used.append(f"{call.name}({call.arguments[:120]})")
                 tool_output = await _execute_tool_call(call, tools, ctx, active_schemas)
                 messages.append(
                     ChatMessage(

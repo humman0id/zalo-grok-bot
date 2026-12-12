@@ -19,7 +19,7 @@ class ToolRegistry:
         self,
         sources: list[ToolSource],
         owner_user_ids: set[str] | None = None,
-        max_output_chars: int = 4000,
+        max_output_chars: int = 40000, # May want to make this modular..
     ):
         self._owner_user_ids = set(owner_user_ids or ())
         self._max_output_chars = max_output_chars
