@@ -8,6 +8,14 @@ Built with Python 3.13, `uv`, `httpx`, `openai`, `mcp`, `Pillow`, `FastAPI`, `cr
 
 ---
 
+## Demo
+
+End-to-end walkthrough (split-screen Zalo + live server logs): MCP server boot & `96%` KV prefix caching → multi-user Google OAuth (Calendar + Gmail via `load_tools`) → Firecrawl MCP URL scraping & `v2/search` citations → in-memory multimodal vision → `/compact` memory recall → group-chat security isolation & `[DisplayName]` speaker attribution.
+
+https://github.com/user-attachments/assets/be33a167-b302-403b-b4f1-8de007fd0b03
+
+---
+
 ## Architecture
 
 All transport, inference, media, OAuth, and MCP adapters point **inward** toward `core/` via `typing.Protocol` interfaces and dependency injection — `core/` never imports `openai`, `httpx`, `mcp`, `Pillow`, or Zalo payload logic.
