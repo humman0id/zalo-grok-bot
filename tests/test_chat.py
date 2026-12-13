@@ -337,6 +337,8 @@ def test_max_tool_steps_breaks_loop_and_forces_final_answer():
         assert llm.tools_seen[0] is not None
         assert llm.tools_seen[1] is not None
         assert llm.tools_seen[2] is None
+        assert llm.calls[2][-1].role == "user"
+        assert "tool step limit reached" in llm.calls[2][-1].content.lower()
     finally:
         store.close()
 

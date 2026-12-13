@@ -42,14 +42,24 @@ def parse_update(payload: dict, bot_name: str = "") -> IncomingMessage | None:
     is_bot = sender.get("is_bot")
     display_name = sender.get("display_name")
     is_group = chat.get("chat_type") != "PRIVATE"
-    text = message.get("text")
+    msg_type = message.get("message_type")
+    if msg_type == "CHAT_STICKER":
+        return None
+    image_url: str | None = None
+    if msg_type == "CHAT_PHOTO":
+        image_url = (message.get("photo_url") or "").strip() or None
+        text = (message.get("caption") or "").strip() or None
+    else:
+        text = message.get("text")
     if is_group and text and bot_name:
         mention = f"@{bot_name}"
         if mention in text:
             text = re.sub(r"[ \t]{2,}", " ", text.replace(mention, "")).strip()
-            if not text:
+            if not text and image_url is None:
                 logger.info("Mentioned bot, yet no input.")
                 return None
+            if not text:
+                text = None
     if not message_id or not chat_id or not user_id:
         return None
     if is_bot:
@@ -60,6 +70,7 @@ def parse_update(payload: dict, bot_name: str = "") -> IncomingMessage | None:
         user_id,
         is_group,
         text,
+        image_url=image_url,
         timestamp_ms=date,
         display_name=display_name,
     )

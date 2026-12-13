@@ -15,7 +15,7 @@ from zalo_grok.core.models import (
 from zalo_grok.core.prompts import build_system_prompt
 from zalo_grok.core.store import ConversationStore
 from zalo_grok.core.tools import ToolRegistry
-from zalo_grok.errors import LLMError
+from zalo_grok.errors import LLMError, TransportError
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,15 @@ class Generator(Protocol):
         messages: list[ChatMessage],
         tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse: ...
+
+
+class ImageFetcher(Protocol):
+    async def fetch_data_url(self, url: str) -> str: ...
+
+
+class OAuthManager(Protocol):
+    def build_connect_url(self, user_id: str) -> str: ...
+    def disconnect(self, user_id: str) -> bool: ...
 
 
 async def _execute_tool_call(
@@ -161,28 +170,99 @@ async def handle_message(
     max_tool_steps: int = 5,
     show_stats: bool = False,
     compact_max_chars: int = 24000,
+    vision_enabled: bool = False,
+    image_fetcher: ImageFetcher | None = None,
+    oauth_manager: OAuthManager | None = None,
 ) -> OutgoingMessage | None:
     if dedupe.is_duplicate(msg.message_id):
         return None
-    if msg.text is None:
+    if msg.image_url is None and msg.text is None:
         return OutgoingMessage(msg.chat_id, "Pictures are unsupported for now.")
-    if msg.text.strip() == "/reset":
-        store.clear_chat(msg.chat_id)
-        return OutgoingMessage(msg.chat_id, "Conversation cleared.")
-    summary, rows = store.get_window(msg.chat_id)
-    if msg.text.strip() == "/compact":
-        total_chars = sum(len(m.content) for _, m in rows)
-        _, kept = await _compact_window(
-            chat_id=msg.chat_id,
-            store=store,
-            llm=llm,
-            summary=summary,
-            rows=rows,
-            keep_chars=total_chars // 2,
+
+    image_data_url: str | None = None
+    if msg.image_url is not None:
+        if not vision_enabled or image_fetcher is None:
+            return OutgoingMessage(
+                msg.chat_id, "Images aren't enabled on the current model."
+            )
+        try:
+            image_data_url = await image_fetcher.fetch_data_url(msg.image_url)
+        except TransportError as exc:
+            logger.warning("Image fetch failed: %s", exc)
+            return OutgoingMessage(
+                msg.chat_id, "Failed to download or process the image."
+            )
+        raw_prompt = (msg.text or "").strip() or "Describe or respond to this image."
+        raw_stored = (
+            f"[Image attached] {msg.text.strip()}"
+            if msg.text and msg.text.strip()
+            else "[Image attached]"
         )
-        if len(kept) < len(rows):
-            return OutgoingMessage(msg.chat_id, "Conversation compacted.")
-        return OutgoingMessage(msg.chat_id, "Nothing to compact yet")
+    else:
+        assert msg.text is not None
+        cmd = msg.text.strip()
+        if cmd == "/reset":
+            store.clear_chat(msg.chat_id)
+            return OutgoingMessage(msg.chat_id, "Conversation cleared.")
+        if cmd == "/connect google":
+            if msg.is_group:
+                return OutgoingMessage(
+                    msg.chat_id,
+                    "Please send /connect google in a private DM, not a group chat.",
+                )
+            if oauth_manager is None:
+                return OutgoingMessage(
+                    msg.chat_id, "Google OAuth is not configured on this bot."
+                )
+            url = oauth_manager.build_connect_url(msg.user_id)
+            return OutgoingMessage(
+                msg.chat_id,
+                f"Open this link to connect your Google account (expires in 10 minutes):\n{url}",
+            )
+        if cmd == "/disconnect google":
+            if msg.is_group:
+                return OutgoingMessage(
+                    msg.chat_id,
+                    "Please send /disconnect google in a private DM, not a group chat.",
+                )
+            if oauth_manager is None:
+                return OutgoingMessage(
+                    msg.chat_id, "Google OAuth is not configured on this bot."
+                )
+            removed = oauth_manager.disconnect(msg.user_id)
+            return OutgoingMessage(
+                msg.chat_id,
+                "Google account disconnected."
+                if removed
+                else "No Google account was connected.",
+            )
+        summary, rows = store.get_window(msg.chat_id)
+        if cmd == "/compact":
+            total_chars = sum(len(m.content) for _, m in rows)
+            _, kept = await _compact_window(
+                chat_id=msg.chat_id,
+                store=store,
+                llm=llm,
+                summary=summary,
+                rows=rows,
+                keep_chars=total_chars // 2,
+            )
+            if len(kept) < len(rows):
+                return OutgoingMessage(msg.chat_id, "Conversation compacted.")
+            return OutgoingMessage(msg.chat_id, "Nothing to compact yet")
+        raw_prompt = msg.text
+        raw_stored = msg.text
+
+    if msg.image_url is not None:
+        summary, rows = store.get_window(msg.chat_id)
+
+    if msg.is_group:
+        speaker = (msg.display_name or msg.user_id).strip()
+        user_prompt = f"[{speaker}]: {raw_prompt}"
+        stored_user = f"[{speaker}]: {raw_stored}"
+    else:
+        user_prompt = raw_prompt
+        stored_user = raw_stored
 
     ctx = ToolContext(user_id=msg.user_id, chat_id=msg.chat_id, is_group=msg.is_group)
     active_schemas: dict[
@@ -216,7 +296,11 @@ async def handle_message(
             ),
         ),
         *history,
-        ChatMessage(role="user", content=msg.text),
+        ChatMessage(
+            role="user",
+            content=user_prompt,
+            image_data_url=image_data_url,
+        ),
     ]
 
     responses: list[LLMResponse] = []
@@ -240,7 +324,7 @@ async def handle_message(
             for call in response.tool_calls:
                 tool_calls_count += 1
                 if call.name != "load_tools":
-                   tools_used.append(f"{call.name}({call.arguments[:120]})")
+                    tools_used.append(f"{call.name}({call.arguments[:120]})")
                 tool_output = await _execute_tool_call(call, tools, ctx, active_schemas)
                 messages.append(
                     ChatMessage(
@@ -250,6 +334,15 @@ async def handle_message(
                     )
                 )
         else:
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=(
+                        "Tool step limit reached. Do not call any more tools; "
+                        "provide your final answer using only the information already gathered."
+                    ),
+                )
+            )
             response = await llm.generate(messages=messages, tools=None)
             responses.append(response)
     except LLMError as exc:
@@ -263,7 +356,7 @@ async def handle_message(
     stored_text = (
         f"[Tools called: {', '.join(tools_used)}]\n{text}" if tools_used else text
     )
-    store.add_message(chat_id=msg.chat_id, role="user", content=msg.text)
+    store.add_message(chat_id=msg.chat_id, role="user", content=stored_user)
     store.add_message(chat_id=msg.chat_id, role="assistant", content=stored_text)
     display_text = (
         f"{text}\n\n{_format_stats_footer(responses, tool_calls_count)}"

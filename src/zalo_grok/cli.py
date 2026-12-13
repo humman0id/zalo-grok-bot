@@ -40,6 +40,11 @@ async def run() -> None:
         else [ClockToolSource(), *mcp_sources]
     )
     owners = {u.strip() for u in settings.owner_user_ids.split(",") if u.strip()}
+    tool_registry = ToolRegistry(
+        sources=sources,
+        owner_user_ids=owners,
+        max_output_chars=settings.max_tool_output_chars,
+    )
     llm = LLMClient(
         settings.llm_base_url,
         settings.llm_api_key.get_secret_value(),
@@ -50,7 +55,7 @@ async def run() -> None:
 
     try:
         while True:
-            inp = input("You: ").strip()
+            inp = (await asyncio.to_thread(input, "You: ")).strip()
             if inp in ("/quit", "/exit"):
                 break
             if not inp:
@@ -68,10 +73,11 @@ async def run() -> None:
                 llm,
                 store,
                 persona,
-                tools=ToolRegistry(sources=sources, owner_user_ids=owners),
+                tools=tool_registry,
                 max_tool_steps=max_tool_steps,
                 show_stats=settings.show_stats,
                 compact_max_chars=settings.compact_max_chars,
+                vision_enabled=settings.vision_enabled,
             )
             if reply is not None:
                 print(f"Bot: {reply.text}")

@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -17,20 +18,28 @@ async def _make_client(handler) -> SearchClient:
 
 def test_search_parses_and_truncates_content():
     seen_headers: dict[str, str] = {}
+    seen_url = ""
+    seen_body: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen_url, seen_body
+        seen_url = str(request.url)
         seen_headers.update(dict(request.headers))
+        seen_body = json.loads(request.content.decode("utf-8"))
         return httpx.Response(
             200,
             json={
-                "results": [
-                    {
-                        "title": "Example",
-                        "url": "https://example.com",
-                        "content": "x" * 700,
-                    },
-                    {"title": None, "url": None, "content": None},
-                ]
+                "success": True,
+                "data": {
+                    "web": [
+                        {
+                            "title": "Example",
+                            "url": "https://example.com",
+                            "description": "x" * 700,
+                        },
+                        {"title": None, "url": None, "description": None},
+                    ]
+                },
             },
         )
 
@@ -42,7 +51,9 @@ def test_search_parses_and_truncates_content():
             await client.close()
 
     results = asyncio.run(run())
+    assert seen_url == "https://api.firecrawl.dev/v2/search"
     assert seen_headers.get("authorization") == "Bearer test-key"
+    assert seen_body == {"query": "test query", "limit": 2}
     assert len(results) == 2
     assert results[0].title == "Example"
     assert results[0].url == "https://example.com"
@@ -66,9 +77,16 @@ def test_search_retries_once_on_500_then_succeeds(monkeypatch):
         return httpx.Response(
             200,
             json={
-                "results": [
-                    {"title": "OK", "url": "https://ok.test", "content": "recovered"}
-                ]
+                "success": True,
+                "data": {
+                    "web": [
+                        {
+                            "title": "OK",
+                            "url": "https://ok.test",
+                            "description": "recovered",
+                        }
+                    ]
+                },
             },
         )
 
@@ -86,13 +104,14 @@ def test_search_retries_once_on_500_then_succeeds(monkeypatch):
     ]
 
 
-def test_search_does_not_retry_on_401():
+@pytest.mark.parametrize("status_code", [401, 402, 429])
+def test_search_does_not_retry_on_4xx(status_code):
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(401, text="Unauthorized")
+        return httpx.Response(status_code, text="Client error")
 
     async def run() -> None:
         client = await _make_client(handler)
@@ -131,9 +150,17 @@ def test_search_retries_once_on_network_error_then_raises(monkeypatch):
     assert calls == 2
 
 
-def test_search_raises_on_invalid_shape():
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"success": False, "error": "Insufficient credits"},
+        {"success": True, "data": {"web": "not-a-list"}},
+        {"success": True, "data": []},
+    ],
+)
+def test_search_raises_on_invalid_or_failed_payload(payload):
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"results": "not-a-list"})
+        return httpx.Response(200, json=payload)
 
     async def run() -> None:
         client = await _make_client(handler)

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from zalo_grok.core.models import ToolContext, ToolSpec
@@ -19,10 +20,12 @@ class ToolRegistry:
         self,
         sources: list[ToolSource],
         owner_user_ids: set[str] | None = None,
-        max_output_chars: int = 40000, # May want to make this modular..
+        max_output_chars: int = 40000,
+        is_user_connected: Callable[[str], bool] | None = None,
     ):
         self._owner_user_ids = set(owner_user_ids or ())
         self._max_output_chars = max_output_chars
+        self._is_user_connected = is_user_connected
         self._tools = {}
         for source in sources:
             for spec in source.list_specs():
@@ -36,7 +39,13 @@ class ToolRegistry:
         if spec.scope == "owner_only":
             return not ctx.is_group and ctx.user_id in self._owner_user_ids
         if spec.scope == "user_oauth":
-            return not ctx.is_group  # implemented in stage 2
+            if ctx.is_group:
+                return False
+            return (
+                True
+                if self._is_user_connected is None
+                else self._is_user_connected(ctx.user_id)
+            )
         return False
 
     def get_spec(self, name: str, ctx: ToolContext) -> ToolSpec | None:

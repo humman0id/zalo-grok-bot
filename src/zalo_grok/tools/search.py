@@ -12,7 +12,7 @@ class SearchClient:
     def __init__(
         self,
         search_api_key: str,
-        search_url: str = "https://api.tavily.com/search",
+        search_url: str = "https://api.firecrawl.dev/v2/search",
         timeout_s: float = 10.0,
     ) -> None:
         self._client = httpx.AsyncClient(timeout=timeout_s)
@@ -27,16 +27,13 @@ class SearchClient:
         for attempt in range(2):
             try:
                 res = await self._client.post(
-                    f"{self._search_url}",
+                    self._search_url,
                     headers={
                         "Authorization": f"Bearer {self._search_api_key}",
                         "Content-Type": "application/json",
                     },
                     json={
-                        "query": query,
-                        # "search_depth": "basic",
-                        # "max_results": max_results,
-                        # "include_answer": False,
+                        "query": query[:500],
                         "limit": max_results,
                     },
                 )
@@ -58,7 +55,13 @@ class SearchClient:
         except ValueError:
             raise SearchError("Response invalid format") from None
 
-        raw_results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise SearchError("Unexpected search response shape")
+        if data.get("success") is not True:
+            raise SearchError(f"Search failed: {data.get('error') or 'unknown error'}")
+
+        payload = data.get("data")
+        raw_results = payload.get("web") if isinstance(payload, dict) else None
         if not isinstance(raw_results, list):
             raise SearchError("Unexpected search response shape")
 
@@ -70,7 +73,7 @@ class SearchClient:
                 SearchResult(
                     title=str(result.get("title") or ""),
                     url=str(result.get("url") or ""),
-                    content=str(result.get("content") or "")[:500],
+                    content=str(result.get("description") or "")[:500],
                 )
             )
         return out

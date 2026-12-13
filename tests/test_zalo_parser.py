@@ -34,36 +34,97 @@ def test_valid_msg():
     )
 
 
-def test_unsupported():
-    assert parse_update(
+def test_sticker_is_ignored_silently():
+    assert (
+        parse_update(
+            {
+                "ok": True,
+                "result": {
+                    "message": {
+                        "chat": {"id": "2600caf5bbbe52e00baf", "chat_type": "PRIVATE"},
+                        "message_id": "c0d7499bdb10f649af06",
+                        "date": 1795939127197,
+                        "message_type": "CHAT_STICKER",
+                        "from": {
+                            "id": "2600caf5bbbe52e00baf",
+                            "is_bot": False,
+                            "display_name": "BÌnh",
+                        },
+                        "sticker": "9ec74b6b772e9e70c73f",
+                        "sticker_url": "https://zalo-api.zadn.vn/api/emoticon/oasticker?eid=707930643590402814&size=130",
+                    },
+                    "event_name": "message.sticker.received",
+                },
+                "error_code": 0,
+            }
+        )
+        is None
+    )
+
+
+def test_photo_without_and_with_caption():
+    photo_url = "https://photo-stal-32.zdn.vn/no/jpg/abc/test.jpg"
+    uncaptioned = parse_update(
         {
             "ok": True,
             "result": {
                 "message": {
                     "chat": {"id": "2600caf5bbbe52e00baf", "chat_type": "PRIVATE"},
-                    "message_id": "c0d7499bdb10f649af06",
-                    "date": 1795939127197,
-                    "message_type": "CHAT_STICKER",
+                    "message_id": "84c0bf586d9454cd0d82",
+                    "date": 1797128743460,
+                    "message_type": "CHAT_PHOTO",
                     "from": {
                         "id": "2600caf5bbbe52e00baf",
                         "is_bot": False,
                         "display_name": "BÌnh",
                     },
-                    "sticker": "9ec74b6b772e9e70c73f",
-                    "sticker_url": "https://zalo-api.zadn.vn/api/emoticon/oasticker?eid=707930643590402814&size=130",
+                    "photo_url": photo_url,
+                    "caption": "",
                 },
-                "event_name": "message.sticker.received",
+                "event_name": "message.image.received",
             },
             "error_code": 0,
         }
-    ) == IncomingMessage(
-        message_id="c0d7499bdb10f649af06",
+    )
+    assert uncaptioned == IncomingMessage(
+        message_id="84c0bf586d9454cd0d82",
         chat_id="2600caf5bbbe52e00baf",
         user_id="2600caf5bbbe52e00baf",
         is_group=False,
         text=None,
-        timestamp_ms=1795939127197,
+        image_url=photo_url,
+        timestamp_ms=1797128743460,
         display_name="BÌnh",
+    )
+
+    captioned = parse_update(
+        {
+            "ok": True,
+            "result": {
+                "message": {
+                    "chat": {"id": "zgr-1", "chat_type": "GROUP"},
+                    "message_id": "m2",
+                    "date": 1797128743461,
+                    "message_type": "CHAT_PHOTO",
+                    "from": {"id": "u1", "is_bot": False, "display_name": "Bình"},
+                    "photo_url": photo_url,
+                    "caption": "@Bot AI Agent Grok what is this?",
+                },
+                "event_name": "message.image.received",
+            },
+            "error_code": 0,
+        },
+        bot_name="Bot AI Agent Grok",
+    )
+    assert captioned == IncomingMessage(
+        message_id="m2",
+        chat_id="zgr-1",
+        user_id="u1",
+        is_group=True,
+        text="what is this?",
+        image_url=photo_url,
+        timestamp_ms=1797128743461,
+        display_name="Bình",
     )
 
 

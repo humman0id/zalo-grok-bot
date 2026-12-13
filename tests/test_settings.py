@@ -17,6 +17,8 @@ def test_default_values(monkeypatch, tmp_path):
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.delenv("LLM_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_MAX_TOKEN", raising=False)
+    monkeypatch.delenv("MAX_TOOL_STEPS", raising=False)
+    monkeypatch.delenv("MAX_TOOL_OUTPUT_CHARS", raising=False)
     _set_required_env(monkeypatch)
 
     settings = load_settings()
@@ -24,6 +26,8 @@ def test_default_values(monkeypatch, tmp_path):
     assert settings.log_level == "INFO"
     assert settings.llm_timeout_s == 60.0
     assert settings.llm_max_token == 4000
+    assert settings.max_tool_steps == 5
+    assert settings.max_tool_output_chars == 40000
 
 
 def test_valid_env_var(monkeypatch, tmp_path):
@@ -41,6 +45,18 @@ def test_invalid_log_level(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     _set_required_env(monkeypatch)
     monkeypatch.setenv("LOG_LEVEL", "banana")
+    with pytest.raises(ConfigError):
+        load_settings()
+
+
+@pytest.mark.parametrize(
+    ("env_key", "bad_value"),
+    [("MAX_TOOL_STEPS", "0"), ("MAX_TOOL_OUTPUT_CHARS", "50")],
+)
+def test_invalid_tool_budget_settings(monkeypatch, tmp_path, env_key, bad_value):
+    monkeypatch.chdir(tmp_path)
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv(env_key, bad_value)
     with pytest.raises(ConfigError):
         load_settings()
 

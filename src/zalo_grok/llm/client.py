@@ -30,6 +30,14 @@ def _serialize_message(m: ChatMessage) -> dict[str, Any]:
                 for tc in m.tool_calls
             ],
         }
+    if m.image_data_url:
+        return {
+            "role": m.role,
+            "content": [
+                {"type": "text", "text": m.content},
+                {"type": "image_url", "image_url": {"url": m.image_data_url}},
+            ],
+        }
     return {"role": m.role, "content": m.content}
 
 

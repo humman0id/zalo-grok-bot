@@ -10,6 +10,7 @@ never imports this module: dependencies keep pointing inward.
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ from mcp.client.stdio import (
     get_default_environment,
     stdio_client,
 )
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 from mcp import ClientSession, types
 from zalo_grok.core.models import ToolContext, ToolSpec
@@ -174,8 +175,14 @@ class MCPToolSource:
     cancel scopes), which is the case when main() owns both.
     """
 
-    def __init__(self, config: MCPServerConfig):
+    def __init__(
+        self,
+        config: MCPServerConfig,
+        header_provider: Callable[[ToolContext], Awaitable[dict[str, str]]]
+        | None = None,
+    ):
         self._config = config
+        self._header_provider = header_provider
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
         self._specs: list[ToolSpec] = []
@@ -267,6 +274,31 @@ class MCPToolSource:
     def list_specs(self) -> list[ToolSpec]:
         return list(self._specs)
 
+    async def _call_once(
+        self, name: str, arguments: dict[str, Any], ctx: ToolContext
+    ) -> Any:
+        cfg = self._config
+        if (
+            cfg.transport == "streamable_http"
+            and cfg.scope == "user_oauth"
+            and self._header_provider is not None
+        ):
+            headers = await self._header_provider(ctx)
+            async with AsyncExitStack() as call_stack:
+                http_client = await call_stack.enter_async_context(
+                    create_mcp_http_client(headers=headers)
+                )
+                read, write = await call_stack.enter_async_context(
+                    streamable_http_client(cfg.url, http_client=http_client)
+                )
+                session = await call_stack.enter_async_context(
+                    ClientSession(read, write)
+                )
+                await session.initialize()
+                return await session.call_tool(name, arguments)
+        assert self._session is not None
+        return await self._session.call_tool(name, arguments)
+
     async def call(self, name: str, arguments: dict[str, Any], ctx: ToolContext) -> str:
         cfg = self._config
         if self._session is None:
@@ -277,7 +309,7 @@ class MCPToolSource:
         for attempt in range(cfg.max_retries + 1):
             try:
                 async with asyncio.timeout(cfg.timeout_s):
-                    result = await self._session.call_tool(name, arguments)
+                    result = await self._call_once(name, arguments, ctx)
                 break
             except TimeoutError:
                 # Only timeouts are retried. allowed_tools should stay read-only, because a
@@ -293,6 +325,8 @@ class MCPToolSource:
                 if attempt == cfg.max_retries:
                     raise ToolError(f"MCP tool {name!r} timed out") from None
                 await asyncio.sleep(RETRY_BACKOFF_S * (2**attempt))
+            except ToolError:
+                raise
             except Exception as exc:
                 raise ToolError(f"MCP tool {name!r} failed: {exc!r}") from exc
 
@@ -319,11 +353,14 @@ class MCPToolSource:
                 )
 
 
-async def connect_mcp_sources(configs: list[MCPServerConfig]) -> list[MCPToolSource]:
+async def connect_mcp_sources(
+    configs: list[MCPServerConfig],
+    header_provider: Callable[[ToolContext], Awaitable[dict[str, str]]] | None = None,
+) -> list[MCPToolSource]:
     """Connect every configured server. A server that fails is logged and skipped, so the bot still boots."""
     sources: list[MCPToolSource] = []
     for config in configs:
-        source = MCPToolSource(config)
+        source = MCPToolSource(config, header_provider=header_provider)
         try:
             await source.connect()
         except ToolError as exc:

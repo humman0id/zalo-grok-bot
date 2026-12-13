@@ -9,6 +9,7 @@ class IncomingMessage:
     user_id: str
     is_group: bool
     text: str | None = None
+    image_url: str | None = None
     timestamp_ms: int | None = None
     display_name: str | None = None
 
@@ -42,6 +43,7 @@ class ChatMessage:
     content: str
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
+    image_data_url: str | None = None
 
 
 @dataclass(frozen=True)
