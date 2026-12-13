@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from mcp import ClientSession, types
 from mcp.client.stdio import (
     StdioServerParameters,
     get_default_environment,
@@ -23,7 +24,6 @@ from mcp.client.stdio import (
 )
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
-from mcp import ClientSession, types
 from zalo_grok.core.models import ToolContext, ToolSpec
 from zalo_grok.errors import ConfigError, ToolError
 
